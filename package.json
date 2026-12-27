@@ -1,0 +1,9 @@
+{
+  "name": "chess-opening-trainer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "scores": "node tests/update-scores.js"
+  }
+}
