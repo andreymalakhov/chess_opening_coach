@@ -7,8 +7,9 @@ One web app for computers, iPhone and Android. No build step: serve this folder 
 - `app.js`: game flow, coach, board. `chess.js`: rules (chess.js 1.4.0, BSD-2-Clause).
 - `manifest.webmanifest`, `sw.js`, `icon-*.png`: "Add to Home Screen" and offline play. Raise the cache number in `sw.js` when files change.
 
-Tests (Node 22 or newer, nothing to install): `npm test` checks every line for legal moves, names, explanations, plans and move quality.
-After you change moves in `openings.js`, run `npm run scores` first. It needs Stockfish installed and scores only the new positions. A new line also needs an entry in `tests/names.json`, and every new text needs its Russian version in `ru.js`.
+Tests (Node 22 or newer, nothing to install): `npm test` checks every line for legal moves, names, explanations, plans, move quality, and that no tip loses material.
+After you change moves in `openings.js`, run `npm run scores` first. It needs Stockfish installed and scores only the new positions. Do the same after you change `plans`: it plays each tip against the likely replies. A new line also needs an entry in `tests/names.json`, and every new text needs its Russian version in `ru.js`.
+`npm run test:app` plays the real game in a browser. It needs Playwright; `tests/app.browser.js` says how to install it.
 `package.json` and `tests/` are not needed on the web server.
 
 For the app stores, wrap this folder with Capacitor as its `webDir`. Stockfish is GPLv3, so a published app must offer its source code.

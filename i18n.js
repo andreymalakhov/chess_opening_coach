@@ -15,3 +15,7 @@ export function t(text, values = {}) {
   const s = BOOKS[now]?.[text] ?? text;
   return sanText(s.replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m));
 }
+
+// "white pawn" for screen readers. In Russian the pawn and the rook are feminine.
+export const pieceText = (color, name) => now !== 'ru' ? `${color === 'w' ? 'white' : 'black'} ${name}`
+  : `${/^(pawn|rook)$/.test(name) ? (color === 'w' ? 'белая' : 'чёрная') : color === 'w' ? 'белый' : 'чёрный'} ${t(name)}`;

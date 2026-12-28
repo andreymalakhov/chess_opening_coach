@@ -2,13 +2,14 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { STARTS } from '../openings.js';
 import { OPENINGS, parse } from './book.js';
 import RU from '../ru.js';
 import { t, sanText, setLang } from '../i18n.js';
 
 const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-const book = new Set(OPENINGS.flatMap(o => [o.name, o.level, o.idea, o.watch,
-  ...o.lines.flatMap(l => [l.name, l.watch, ...l.plans, ...parse(l.moves).map(m => m.note)])]).filter(Boolean));
+const book = new Set([...STARTS.map(s => s[0]), ...OPENINGS.flatMap(o => [o.name, o.level, o.idea, o.watch,
+  ...o.lines.flatMap(l => [l.name, l.watch, ...l.plans, ...parse(l.moves).map(m => m.note)])])].filter(Boolean));
 const page = [...read('index.html').matchAll(/data-(?:t|label)="([^"]+)"/g)].map(m => m[1]);
 const levels = [...read('engine.js').matchAll(/name: '([^']+)'/g)].map(m => m[1]);
 // Texts in app.js: string literals that start with a capital letter or a {value} and have more than one word, or are short button names.

@@ -1,7 +1,7 @@
 import { Chess } from './chess.js';
-import { OPENINGS } from './openings.js';
+import { OPENINGS, STARTS } from './openings.js';
 import engine from './engine.js';
-import { t, sanText, setLang, lang } from './i18n.js';
+import { t, sanText, pieceText, setLang, lang } from './i18n.js';
 
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
@@ -30,6 +30,13 @@ for (const o of OPENINGS) {
     }
     o.ends.set(keyOf(c.fen()), n);
   });
+}
+// Position -> opening name, for free games: the starting positions, and the book moves that follow them.
+const nameAt = new Map();
+for (const [name, moves] of STARTS) { const c = new Chess(); moves.split(' ').forEach(m => c.move(m)); nameAt.set(keyOf(c.fen()), name); }
+for (const o of OPENINGS) for (const line of o.lines) {
+  const c = new Chess(); let name = '';
+  for (const m of line.sans) { c.move(m); const k = keyOf(c.fen()); name = nameAt.get(k) ?? name; if (name) nameAt.set(k, name); }
 }
 const byId = id => OPENINGS.find(o => o.id === id);
 
@@ -71,21 +78,23 @@ function newGame(id, side, target = 'any') {
 }
 
 function restore(d) {
-  if (!d || !Array.isArray(d.moves) || (d.op !== 'free' && !byId(d.op))) return false;
+  if (!d || !Array.isArray(d.moves) || (d.op !== 'free' && !byId(d.op)?.lines[d.target])) return false;
   const c = new Chess();
   try { d.moves.forEach(m => c.move(m)); } catch { return false; }
   chess = c; view = null;
-  G = { ...d, marks: d.marks || [], phase: '', them: null };
+  G = { ...d, marks: d.marks || [], ended: byId(d.op)?.lines[d.ended] ? d.ended : null, phase: '', them: null };
   return true;
 }
 
 function step() {
   const id = ++turnNo; sel = null; arrows = [];
-  noteEnd(); save();
+  noteEnd();
+  if (mine() && bookHere() && settings.help === 'guide') G.hinted = true;   // the coach is about to show the move
+  save();
   if (chess.isGameOver()) { G.phase = 'over'; return render(); }
   if (!mine()) return computer(id);
   G.phase = 'you'; G.before = null;
-  if (!bookHere() && settings.help !== 'off') G.before = engine.analyse(chess, 450);
+  if (!bookHere() && settings.help !== 'off') G.before = engine.analyse(new Chess2(chess), 450);
   render();
 }
 
@@ -101,17 +110,19 @@ function noteEnd() {
 async function computer(id) {
   G.phase = 'think'; render();
   const at = bookHere(), pause = wait(500);
-  let move, note = '', inBook = false;
+  let move, note = '', inBook = false, surprised = false;
   if (at) {
     const all = [...at.values()];
     if (G.surprise != null && chess.history().length >= G.surprise) {
       move = await engine.offBook(new Chess2(chess), all.map(m => m.san));
-      if (move) { G.surprise = null; note = 'This is not in the opening book. Use the same ideas and answer the threat first.'; }
+      if (id !== turnNo) return;
+      if (move) { surprised = true; note = 'This is not in the opening book. Use the same ideas and answer the threat first.'; }
     }
     if (!move) { move = pick(all.filter(m => m.lines.has(G.target)).concat(all.some(m => m.lines.has(G.target)) ? [] : all)); note = move.note; inBook = true; }
   } else move = await engine.move(new Chess2(chess), settings.level);
   await pause;
   if (id !== turnNo) return;
+  if (surprised) G.surprise = null;
   const m = chess.move(inBook ? move.san : move);
   G.marks.push(inBook ? 1 : 0); G.them = { san: m.san, note };
   view = null; step(); slide(m);
@@ -129,14 +140,14 @@ async function play(from, to, promotion, dragged) {
   if (at) {                                       // left the opening
     G.phase = 'ask'; G.hinted = true;
     G.ask = { kind: 'book', san: m.san, best: [...at.values()][0] };
-    render(); if (!dragged) slide(m);
-    const now = await engine.analyse(chess, 500);
+    save(); render(); if (!dragged) slide(m);
+    const now = await engine.analyse(new Chess2(chess), 500);
     if (id !== turnNo) return;
     G.ask.score = now ? -now.score : null; G.ask.reply = now && replySan(now.move);
     return renderCoach();
   }
   G.phase = 'check'; render(); if (!dragged) slide(m);  // after the opening: only warn about real mistakes
-  const was = await before, now = await engine.analyse(chess, 450);
+  const was = await before, now = await engine.analyse(new Chess2(chess), 450);
   if (id !== turnNo) return;
   if (was && now) {
     const loss = was.score + now.score, after = -now.score;
@@ -154,6 +165,7 @@ const sanOf = (c, mv) => { try { return new Chess2(c).move(mv).san; } catch { re
 const replySan = mv => sanOf(chess, mv);
 
 function takeBack() {
+  closePromo();
   if (!G || !chess.history().length) return;
   turnNo++;
   const one = G.phase === 'ask' || G.phase === 'think' || G.phase === 'check';
@@ -170,11 +182,11 @@ function takeBack() {
 
 async function hint() {
   if (G.phase !== 'you') return;
-  G.hinted = true;
+  G.hinted = true; view = null; save();
   const at = bookHere(), id = turnNo;
   if (at) { G.shown = turnNo; return render(); }
-  G.phase = 'you'; G.tip = { id }; renderCoach();
-  const r = await engine.analyse(chess, 900);
+  G.phase = 'you'; G.tip = { id }; render();
+  const r = await engine.analyse(new Chess2(chess), 900);
   if (id !== turnNo) return;
   if (r) { arrows = [r.move]; G.tip = { id, san: sanOf(chess, r.move), score: r.score }; }
   else G.tip = { id, failed: true };
@@ -194,8 +206,10 @@ function tipText(x) {
 
 /* ---------- coach ---------- */
 const btn = (text, fn, main) => h('button', { textContent: t(text), onclick: fn, className: main ? 'main' : '' });
+const ideas = line => h('ul', {}, ...line.plans.map(x => h('li', { textContent: t(x) })));
 function renderCoach() {
-  const o = op(), out = [], at = bookHere(), help = settings.help, act = h('div', { className: 'row' });
+  const o = op(), done = o?.lines[G.ended], fresh = done && chess.history().length < done.sans.length + 6;   // the ideas stay open for three moves
+  const out = [], at = bookHere(), help = settings.help, act = h('div', { className: 'row' });
   const p = (x, c = '') => out.push(h('p', { textContent: x, className: c })), title = x => out.push(h('h2', { textContent: x }));
   if (o && G.ended == null) {
     const len = o.lines[G.target].sans.length, n = Math.min(chess.history().length, len);
@@ -210,7 +224,7 @@ function renderCoach() {
   } else if (G.phase === 'ask' && G.ask.kind === 'book') {
     const a = G.ask, s = a.score;
     title(t('{move} leaves the opening', { move: a.san }));
-    p(help === 'recall' ? t('The opening has a different move here. Take back and try again, or ask for it with Hint.') : `${t('The opening move is {move}.', { move: a.best.san })} ${t(a.best.note)}`);
+    p(help === 'recall' ? t('The opening has a different move here. Take back and try again, or ask for it with Hint. This run now counts as guided.') : `${t('The opening move is {move}.', { move: a.best.san })} ${t(a.best.note)}`);
     p(s === undefined ? t('Checking your move…') : s === null ? t('You can still play on from here.') : s < -120 ? t('Your move is a mistake. A strong answer is {move}.', { move: a.reply }) : `${t('Your move is playable.')} ${standing(s)}`, s < -120 ? 'bad' : '');
     act.append(btn('Take back', takeBack, true), btn('Play on', step));
   } else if (G.phase === 'ask') {
@@ -227,14 +241,14 @@ function renderCoach() {
     else if (at && help === 'guide' || at && G.shown === turnNo) { const m = [...at.values()][0]; title(t('Play {move}', { move: m.san })); p(t(m.note)); arrows = [m]; }
     else if (at && help === 'recall') { title(t('What comes next?')); p(t('Play the opening move from memory. Hint shows it, but then this run counts as guided.')); }
     else if (G.tip?.id === turnNo) { title(t('Hint')); p(tipText(G.tip)); }
-    else if (o && G.ended != null) {
-      title(t('Opening complete')); p(t('{line} is done. Now play the middlegame with these ideas:', { line: t(o.lines[G.ended].name) }));
-      out.push(h('ul', {}, ...o.lines[G.ended].plans.map(x => h('li', { textContent: t(x) }))));
-      act.append(btn('Next line', () => newGame(G.op, null, 'any')));
+    else if (done && fresh && !chess.inCheck()) {
+      title(t('Opening complete')); p(t('{line} is done. Now play the middlegame with these ideas:', { line: t(done.name) }));
+      out.push(ideas(done)); act.append(btn('Next line', () => newGame(G.op, null, 'any')));
     } else {
       const f = !o && named();
       title(t(chess.inCheck() ? 'You are in check' : 'Your move'));
-      p(o ? (help === 'off' ? t('Plan: {idea}', { idea: t(o.idea) }) : `${t('You are out of the opening book.')} ${t(o.lines[G.target].watch || o.watch)}`) : f ? t('Opening: {name}.', { name: t(f) }) : t(help === 'off' ? 'Good luck.' : 'Look for checks, captures and threats first. I will warn you about big mistakes.'));
+      p(o ? (help === 'off' ? t('Plan: {idea}', { idea: t(o.idea) }) : done ? t('Look for checks, captures and threats first. I will warn you about big mistakes.') : `${t('You are out of the opening book.')} ${t(o.lines[G.target].watch || o.watch)}`) : f ? t('Opening: {name}.', { name: t(f) }) : t(help === 'off' ? 'Good luck.' : 'Look for checks, captures and threats first. I will warn you about big mistakes.'));
+      if (done) { out.push(h('details', {}, h('summary', { textContent: t('Ideas for this line') }), ideas(done))); act.append(btn('Next line', () => newGame(G.op, null, 'any'))); }
     }
   }
   if (engine.broken) p(t('The strong engine did not load, so the computer plays simple moves.'), 'bad');
@@ -248,12 +262,8 @@ function lastMine() {      // while the computer thinks, keep the reason for you
   return m ? `${sanText(m.san)}: ${t(m.note)}` : '';
 }
 function named() {         // latest known opening reached in a free game
-  const c = new Chess(); let f = null;
-  for (const m of chess.history()) {
-    c.move(m);
-    const k = keyOf(c.fen()), hits = OPENINGS.filter(o => o.book.has(k) || o.ends.has(k));
-    if (hits.length === 1) f = hits[0].name;
-  }
+  const c = new Chess(); let f = '';
+  for (const m of chess.history()) { c.move(m); f = nameAt.get(keyOf(c.fen())) ?? f; }
   return f;
 }
 
@@ -292,12 +302,14 @@ function render() {
   const to = sel ? chess.moves({ square: sel, verbose: true }) : [];
   for (const s in cells) {
     const p = c.get(s), e = cells[s], kind = p ? p.color + p.type : '';
-    e.querySelector('.pc')?.remove();
-    if (p) e.append(h('span', { className: `pc ${kind}${can && p.color === G.side ? ' mine' : ''}` }));
+    // Keep the element when the piece stays: a phone can lose a drag if the touched element is replaced.
+    const old = e.querySelector('.pc'), look = `pc ${kind}${can && p?.color === G.side ? ' mine' : ''}`;
+    if (p && old?.classList.contains(kind)) { old.className = look; old.style.cssText = ''; }
+    else { old?.remove(); if (p) e.append(h('span', { className: look })); }
     const hit = to.find(m => m.to === s);
     e.className = 'sq' + (dark(s) ? ' d' : '') + (last && (s === last.from || s === last.to) ? ' last' : '') + (s === sel ? ' sel' : '')
       + (hit ? ' to' : '') + (hit?.captured ? ' cap' : '') + (p?.type === 'k' && p.color === c.turn() && c.inCheck() ? ' check' : '');
-    e.setAttribute('aria-label', s + (p ? ` ${t(p.color === 'w' ? 'white' : 'black')} ${t(NAMES[p.type])}` : '') + (hit ? ', ' + t('can move here') : ''));
+    e.setAttribute('aria-label', s + (p ? ` ${pieceText(p.color, NAMES[p.type])}` : '') + (hit ? ', ' + t('can move here') : ''));
   }
   drawArrows(live ? arrows : []);
   const you = `${t('You')}, ${colour(G.side).toLowerCase()}`, it = `${t('Computer')}, ${t(engine.LEVELS[settings.level].name).toLowerCase()}`;
@@ -394,6 +406,14 @@ function attempt(from, to, dragged) {
   } else play(from, to, undefined, dragged);
   return true;
 }
+function closePromo() { if ($('promo').hidden) return false; $('promo').hidden = true; sel = null; render(); return true; }
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('promo').hidden) { const s = sel; closePromo(); cells[s]?.focus(); } });
+// A tap outside the choice of piece closes it. On the board or on Take back, closing is all that the tap does.
+addEventListener('click', e => {
+  if ($('promo').hidden || skipClick || $('promo').contains(e.target)) return;
+  closePromo();
+  if ($('board').contains(e.target) || e.target === $('undo')) e.stopPropagation();
+}, true);
 let drag = null, skipClick = false;
 $('board').addEventListener('pointerdown', e => {
   skipClick = false;
@@ -410,7 +430,7 @@ addEventListener('pointermove', e => {
 });
 function drop(e, cancel) {
   const d = drag; drag = null; if (!d?.on) return;
-  skipClick = true; $('board').style.overflow = '';
+  skipClick = true; setTimeout(() => skipClick = false, 50); $('board').style.overflow = '';
   const to = !cancel && document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.sq')?.dataset.s;
   if (to && to !== d.s && attempt(d.s, to, true)) return;
   sel = null; render();

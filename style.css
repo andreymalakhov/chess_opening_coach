@@ -56,6 +56,7 @@ footer{font-size:14px;color:var(--soft);padding-block:20px calc(28px + env(safe-
 #coach{background:var(--panel);border-radius:16px;padding:16px 18px;min-height:150px}
 #coach h2{font-size:23px;margin-bottom:6px}#coach p+p{margin-top:8px}#coach .them{color:var(--soft);font-size:15px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--line)}
 #coach ul{margin:8px 0 0;padding-left:20px}#coach li{margin-top:4px}#coach .row{margin-top:14px}#coach .bad{color:var(--coralink)}
+#coach details{margin-top:8px}#coach summary{cursor:pointer}
 #coach .bar{height:6px;border-radius:3px;background:var(--line);margin-bottom:14px;overflow:hidden}.bar i{display:block;height:100%;background:var(--coral)}
 .tools{margin-top:12px}.tools button{flex:1 1 auto;padding:0 10px}
 #lines,#moves{margin-top:22px}#lines h3,#moves h3{margin-bottom:8px}

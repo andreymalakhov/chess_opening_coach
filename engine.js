@@ -24,7 +24,11 @@ function run(chess, { skill = 20, depth, time, multi = 1 }) {
     start();
     if (broken) return done(null);
     const lines = [];
-    const timer = setTimeout(() => finish(null, true), 20000);
+    const LIMIT = 20000; let since = Date.now(), timer = setTimeout(late, LIMIT);
+    function late() {   // a phone that was asleep wakes up long past the limit: give the engine a new chance
+      if (Date.now() - since < LIMIT + 5000) return finish(null, true);
+      since = Date.now(); timer = setTimeout(late, LIMIT);
+    }
     function finish(value, dead) {
       clearTimeout(timer); waiting = null;
       if (dead) { broken = true; worker?.terminate(); }
