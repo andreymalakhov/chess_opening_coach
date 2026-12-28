@@ -1,6 +1,7 @@
 import { Chess } from './chess.js';
 import { OPENINGS } from './openings.js';
 import engine from './engine.js';
+import { t, sanText, setLang, lang } from './i18n.js';
 
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
@@ -11,7 +12,7 @@ const store = {
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
-const colour = c => c === 'w' ? 'White' : 'Black';
+const colour = c => t(c === 'w' ? 'White' : 'Black');
 
 /* ---------- the book ---------- */
 const keyOf = fen => fen.split(' ').slice(0, 4).join(' ');
@@ -33,7 +34,8 @@ for (const o of OPENINGS) {
 const byId = id => OPENINGS.find(o => o.id === id);
 
 /* ---------- state ---------- */
-let settings = { level: 2, help: 'guide', ...store.get('settings', {}) };
+let settings = { level: 2, help: 'guide', lang: 'en', ...store.get('settings', {}) };
+setLang(settings.lang);
 let progress = store.get('progress', {});   // {openingId: {lineName: 1 finished | 2 from memory}}
 let chess = new Chess(), G = null, turnNo = 0;  // turnNo cancels work that belongs to an older position
 let sel = null, view = null, arrows = [];
@@ -171,65 +173,71 @@ async function hint() {
   G.hinted = true;
   const at = bookHere(), id = turnNo;
   if (at) { G.shown = turnNo; return render(); }
-  G.phase = 'you'; G.tip = { id, text: 'Looking for a good move…' }; renderCoach();
+  G.phase = 'you'; G.tip = { id }; renderCoach();
   const r = await engine.analyse(chess, 900);
   if (id !== turnNo) return;
-  if (r) { arrows = [r.move]; G.tip = { id, text: `${sanOf(chess, r.move)} is a good move here. ${standing(r.score)}` }; }
-  else G.tip = { id, text: 'The engine did not load, so there is no hint for this position.' };
+  if (r) { arrows = [r.move]; G.tip = { id, san: sanOf(chess, r.move), score: r.score }; }
+  else G.tip = { id, failed: true };
   render();
 }
 function standing(s) {
   const a = Math.abs(s);
-  if (a > 9000) return s > 0 ? 'You have a forced checkmate.' : 'The computer has a forced checkmate.';
-  if (a < 60) return 'The position is about level.';
-  return (s > 0 ? 'You are ' : 'The computer is ') + (a < 150 ? 'slightly better.' : a < 400 ? 'clearly better.' : 'winning.');
+  if (a > 9000) return t(s > 0 ? 'You have a forced checkmate.' : 'The computer has a forced checkmate.');
+  if (a < 60) return t('The position is about level.');
+  if (s > 0) return t(a < 150 ? 'You are slightly better.' : a < 400 ? 'You are clearly better.' : 'You are winning.');
+  return t(a < 150 ? 'The computer is slightly better.' : a < 400 ? 'The computer is clearly better.' : 'The computer is winning.');
+}
+function tipText(x) {
+  if (x.failed) return t('The engine did not load, so there is no hint for this position.');
+  return x.san ? `${t('{move} is a good move here.', { move: x.san })} ${standing(x.score)}` : t('Looking for a good move…');
 }
 
 /* ---------- coach ---------- */
-const btn = (text, fn, main) => h('button', { textContent: text, onclick: fn, className: main ? 'main' : '' });
+const btn = (text, fn, main) => h('button', { textContent: t(text), onclick: fn, className: main ? 'main' : '' });
 function renderCoach() {
   const o = op(), out = [], at = bookHere(), help = settings.help, act = h('div', { className: 'row' });
-  const p = (t, c = '') => out.push(h('p', { textContent: t, className: c })), t = x => out.push(h('h2', { textContent: x }));
+  const p = (x, c = '') => out.push(h('p', { textContent: x, className: c })), title = x => out.push(h('h2', { textContent: x }));
   if (o && G.ended == null) {
     const len = o.lines[G.target].sans.length, n = Math.min(chess.history().length, len);
-    if (at || G.phase === 'ask') out.push(h('div', { className: 'bar', title: 'Progress through this line' }, h('i', { style: `width:${100 * n / len}%` })));
+    if (at || G.phase === 'ask') out.push(h('div', { className: 'bar', title: t('Progress through this line') }, h('i', { style: `width:${100 * n / len}%` })));
   }
   if (G.phase === 'over') {
-    const won = chess.isCheckmate() && !mine();
-    t(chess.isCheckmate() ? (won ? 'Checkmate. You win!' : 'Checkmate. The computer wins.') : 'Draw');
-    p(chess.isCheckmate() ? (won ? 'Try the next level up, or the same opening from memory.' : 'Take back a few moves to try again, or start over.')
-      : chess.isStalemate() ? 'Stalemate: the side to move has no legal move.' : chess.isThreefoldRepetition() ? 'The same position came up three times.' : chess.isInsufficientMaterial() ? 'Neither side has enough pieces to give checkmate.' : 'Fifty moves passed without a capture or a pawn move.');
+    const mate = chess.isCheckmate(), won = mate && !mine();
+    title(t(mate ? (won ? 'Checkmate. You win!' : 'Checkmate. The computer wins.') : 'Draw'));
+    p(t(mate ? (won ? 'Try the next level up, or the same opening from memory.' : 'Take back a few moves to try again, or start over.')
+      : chess.isStalemate() ? 'Stalemate: the side to move has no legal move.' : chess.isThreefoldRepetition() ? 'The same position came up three times.' : chess.isInsufficientMaterial() ? 'Neither side has enough pieces to give checkmate.' : 'Fifty moves passed without a capture or a pawn move.'));
     act.append(btn('Play again', again, true), btn('Choose an opening', () => location.hash = 'openings'));
   } else if (G.phase === 'ask' && G.ask.kind === 'book') {
     const a = G.ask, s = a.score;
-    t(`${a.san} leaves the opening`);
-    p(help === 'recall' ? 'The opening has a different move here. Take back and try again, or ask for it with Hint.' : `The opening move is ${a.best.san}. ${a.best.note}`);
-    p(s === undefined ? 'Checking your move…' : s === null ? 'You can still play on from here.' : s < -120 ? `Your move is a mistake. A strong answer is ${a.reply}.` : `Your move is playable. ${standing(s)}`, s < -120 ? 'bad' : '');
+    title(t('{move} leaves the opening', { move: a.san }));
+    p(help === 'recall' ? t('The opening has a different move here. Take back and try again, or ask for it with Hint.') : `${t('The opening move is {move}.', { move: a.best.san })} ${t(a.best.note)}`);
+    p(s === undefined ? t('Checking your move…') : s === null ? t('You can still play on from here.') : s < -120 ? t('Your move is a mistake. A strong answer is {move}.', { move: a.reply }) : `${t('Your move is playable.')} ${standing(s)}`, s < -120 ? 'bad' : '');
     act.append(btn('Take back', takeBack, true), btn('Play on', step));
   } else if (G.phase === 'ask') {
     const a = G.ask, pts = Math.round(a.loss / 100);
-    t(`Careful with ${a.san}`);
-    p(a.after < -9000 ? `It allows a forced checkmate, starting with ${a.reply}.` : a.loss > 5000 ? 'You had a forced checkmate and this lets it go.' : `It costs you about ${pts} pawn${pts > 1 ? 's' : ''}. A strong answer is ${a.reply}.`, 'bad');
-    if (a.better) p(`${a.better} was better.`);
+    title(t('Careful with {move}', { move: a.san }));
+    p(a.after < -9000 ? t('It allows a forced checkmate, starting with {move}.', { move: a.reply }) : a.loss > 5000 ? t('You had a forced checkmate and this lets it go.')
+      : t('It costs you about {n} points. A strong answer is {move}.', { n: pts, move: a.reply }), 'bad');
+    if (a.better) p(t('{move} was better.', { move: a.better }));
     act.append(btn('Take back', takeBack, true), btn('Play on', step));
   } else {
-    if (G.them && G.phase === 'you') p(`The computer played ${G.them.san}.${G.them.note && help !== 'off' ? ' ' + G.them.note : ''}`, 'them');
-    if (G.phase === 'think') { t('The computer is thinking'); const m = lastMine(); if (m) p(m); }
-    else if (G.phase === 'check') { t('Checking your move'); }
-    else if (at && help === 'guide' || at && G.shown === turnNo) { const m = [...at.values()][0]; t(`Play ${m.san}`); p(m.note); arrows = [m]; }
-    else if (at && help === 'recall') { t('What comes next?'); p('Play the opening move from memory. Hint shows it, but then this run counts as guided.'); }
-    else if (G.tip?.id === turnNo) { t('Hint'); p(G.tip.text); }
+    if (G.them && G.phase === 'you') p(t('The computer played {move}.', { move: G.them.san }) + (G.them.note && help !== 'off' ? ' ' + t(G.them.note) : ''), 'them');
+    if (G.phase === 'think') { title(t('The computer is thinking')); const m = lastMine(); if (m) p(m); }
+    else if (G.phase === 'check') { title(t('Checking your move')); }
+    else if (at && help === 'guide' || at && G.shown === turnNo) { const m = [...at.values()][0]; title(t('Play {move}', { move: m.san })); p(t(m.note)); arrows = [m]; }
+    else if (at && help === 'recall') { title(t('What comes next?')); p(t('Play the opening move from memory. Hint shows it, but then this run counts as guided.')); }
+    else if (G.tip?.id === turnNo) { title(t('Hint')); p(tipText(G.tip)); }
     else if (o && G.ended != null) {
-      t('Opening complete'); p(`${o.lines[G.ended].name} is done. Now play the middlegame with these ideas:`);
-      out.push(h('ul', {}, ...o.lines[G.ended].plans.map(x => h('li', { textContent: x }))));
+      title(t('Opening complete')); p(t('{line} is done. Now play the middlegame with these ideas:', { line: t(o.lines[G.ended].name) }));
+      out.push(h('ul', {}, ...o.lines[G.ended].plans.map(x => h('li', { textContent: t(x) }))));
       act.append(btn('Next line', () => newGame(G.op, null, 'any')));
     } else {
       const f = !o && named();
-      t(chess.inCheck() ? 'You are in check' : 'Your move');
-      p(o ? (help === 'off' ? `Plan: ${o.idea}` : `You are out of the opening book. ${o.lines[G.target].watch || o.watch}`) : f ? `This is the ${f}.` : help === 'off' ? 'Good luck.' : 'Look for checks, captures and threats first. I will warn you about big mistakes.');
+      title(t(chess.inCheck() ? 'You are in check' : 'Your move'));
+      p(o ? (help === 'off' ? t('Plan: {idea}', { idea: t(o.idea) }) : `${t('You are out of the opening book.')} ${t(o.lines[G.target].watch || o.watch)}`) : f ? t('Opening: {name}.', { name: t(f) }) : t(help === 'off' ? 'Good luck.' : 'Look for checks, captures and threats first. I will warn you about big mistakes.'));
     }
   }
-  if (engine.broken) p('The strong engine did not load, so the computer plays simple moves.', 'bad');
+  if (engine.broken) p(t('The strong engine did not load, so the computer plays simple moves.'), 'bad');
   if (act.children.length) out.push(act);
   $('coach').replaceChildren(...out);
 }
@@ -237,7 +245,7 @@ function lastMine() {      // while the computer thinks, keep the reason for you
   const last = chess.history().at(-1); if (!last || !op() || settings.help === 'off') return '';
   const c = new Chess2(chess); c.undo();
   const m = op().book.get(keyOf(c.fen()))?.get(last);
-  return m ? `${m.san}: ${m.note}` : '';
+  return m ? `${sanText(m.san)}: ${t(m.note)}` : '';
 }
 function named() {         // latest known opening reached in a free game
   const c = new Chess(); let f = null;
@@ -286,19 +294,39 @@ function render() {
     const p = c.get(s), e = cells[s], kind = p ? p.color + p.type : '';
     e.querySelector('.pc')?.remove();
     if (p) e.append(h('span', { className: `pc ${kind}${can && p.color === G.side ? ' mine' : ''}` }));
-    const t = to.find(m => m.to === s);
+    const hit = to.find(m => m.to === s);
     e.className = 'sq' + (dark(s) ? ' d' : '') + (last && (s === last.from || s === last.to) ? ' last' : '') + (s === sel ? ' sel' : '')
-      + (t ? ' to' : '') + (t?.captured ? ' cap' : '') + (p?.type === 'k' && p.color === c.turn() && c.inCheck() ? ' check' : '');
-    e.setAttribute('aria-label', s + (p ? ` ${colour(p.color).toLowerCase()} ${NAMES[p.type]}` : '') + (t ? ', can move here' : ''));
+      + (hit ? ' to' : '') + (hit?.captured ? ' cap' : '') + (p?.type === 'k' && p.color === c.turn() && c.inCheck() ? ' check' : '');
+    e.setAttribute('aria-label', s + (p ? ` ${t(p.color === 'w' ? 'white' : 'black')} ${t(NAMES[p.type])}` : '') + (hit ? ', ' + t('can move here') : ''));
   }
   drawArrows(live ? arrows : []);
-  const you = `You, ${colour(G.side)}`, it = `Computer, ${engine.LEVELS[settings.level].name.toLowerCase()}`;
-  const flip = bottomSide() !== G.side, name = op()?.name || 'Free game';
+  const you = `${t('You')}, ${colour(G.side).toLowerCase()}`, it = `${t('Computer')}, ${t(engine.LEVELS[settings.level].name).toLowerCase()}`;
+  const flip = bottomSide() !== G.side, name = t(op()?.name || 'Free game');
   $('top').replaceChildren(h('span', { textContent: flip ? you : it }), h('span', { textContent: name }));
-  $('bottom').replaceChildren(h('span', { textContent: flip ? it : you }), h('span', { textContent: live ? (G.phase === 'you' ? 'Your turn' : '') : 'Looking at an earlier position' }));
+  $('bottom').replaceChildren(h('span', { textContent: flip ? it : you }), h('span', { textContent: live ? (G.phase === 'you' ? t('Your turn') : '') : t('Looking at an earlier position') }));
+  renderTaken(c);
   $('undo').disabled = !chess.history().length || (G.side === 'b' && chess.history().length === 1 && G.phase === 'you');
   $('hint').disabled = G.phase !== 'you';
   renderMoves(); renderLines();
+}
+// Pieces each side has captured, and who is ahead in points.
+const WORTH = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function renderTaken(c) {
+  const taken = { w: [], b: [] }, points = { w: 0, b: 0 };   // taken.w: pieces that White captured
+  for (const m of c.history({ verbose: true })) if (m.captured) taken[m.color].push(m.captured);
+  for (const row of c.board()) for (const p of row) if (p) points[p.color] += WORTH[p.type];
+  const low = bottomSide();
+  for (const [id, side] of [['takenBottom', low], ['takenTop', low === 'w' ? 'b' : 'w']]) {
+    const foe = side === 'w' ? 'b' : 'w', lead = points[side] - points[foe], kids = [], words = [];
+    for (const k of 'pnbrq') {
+      const n = taken[side].filter(x => x === k).length; if (!n) continue;
+      kids.push(h('span', { className: 'set-of' }, ...Array.from({ length: n }, () => h('i', { className: foe + k }))));
+      words.push(`${t(NAMES[k])} × ${n}`);
+    }
+    const e = $(id);
+    e.replaceChildren(...(kids.length ? [h('span', { className: 'tray' }, ...kids)] : []), ...(lead > 0 ? [h('b', { textContent: '+' + lead })] : []));
+    e.setAttribute('aria-label', [words.length ? `${t('Captured')}: ${words.join(', ')}` : t('Nothing captured'), lead > 0 ? `${t('ahead by')} ${lead}` : ''].filter(Boolean).join('; '));
+  }
 }
 function drawArrows(list) {
   const at = s => { const i = squaresFor(facing).indexOf(s); return [i % 8 + .5, Math.floor(i / 8) + .5]; };
@@ -323,7 +351,7 @@ function renderMoves() {
   const hist = chess.history(), out = [], cur = view ?? hist.length;
   hist.forEach((san, i) => {
     if (i % 2 === 0) out.push(h('li', { textContent: i / 2 + 1 + '.' }));
-    const b = h('button', { textContent: san, onclick: () => look(i + 1) });
+    const b = h('button', { textContent: sanText(san), onclick: () => look(i + 1) });
     if (i + 1 === cur) b.setAttribute('aria-current', 'true');
     out.push(h('li', {}, b));
   });
@@ -334,16 +362,16 @@ function renderMoves() {
 function look(n) { const len = chess.history().length; view = n >= len ? null : Math.max(0, n); sel = null; render(); }
 
 const dot = n => h('span', { className: 'dot' + (n === 2 ? ' full' : n ? ' half' : '') });
-const doneText = n => n === 2 ? 'played from memory' : n ? 'played with help' : 'not played yet';
+const doneText = n => t(n === 2 ? 'played from memory' : n ? 'played with help' : 'not played yet');
 function renderLines() {
   const o = op(); if (!o) return $('lines').replaceChildren();
-  $('lines').replaceChildren(h('h3', { textContent: 'Choose what the computer plays' }),
+  $('lines').replaceChildren(h('h3', { textContent: t('Choose what the computer plays') }),
     ...o.lines.map((l, i) => {
-      const n = progress[o.id]?.[l.name] || 0, b = h('button', { onclick: () => newGame(o.id, null, i), title: doneText(n) }, dot(n), l.name);
+      const n = progress[o.id]?.[l.name] || 0, b = h('button', { onclick: () => newGame(o.id, null, i), title: doneText(n) }, dot(n), t(l.name));
       if (i === G.target && G.choice !== 'surprise') b.setAttribute('aria-current', 'true');
       return b;
     }),
-    (() => { const b = h('button', { onclick: () => newGame(o.id, null, 'surprise') }, 'Surprise me: leave the book early'); if (G.choice === 'surprise') b.setAttribute('aria-current', 'true'); return b; })());
+    (() => { const b = h('button', { onclick: () => newGame(o.id, null, 'surprise') }, t('Surprise me: leave the book early')); if (G.choice === 'surprise') b.setAttribute('aria-current', 'true'); return b; })());
 }
 
 /* ---------- moving pieces: tap, drag or keyboard ---------- */
@@ -361,7 +389,7 @@ function attempt(from, to, dragged) {
   if (!ms.length) return false;
   if (ms[0].promotion) {
     const box = $('promo'), id = turnNo;
-    box.replaceChildren(...['q', 'r', 'b', 'n'].map(t => { const b = h('button', { className: G.side + t, onclick: () => { box.hidden = true; if (id === turnNo) play(from, to, t, dragged); } }); b.setAttribute('aria-label', 'Promote to ' + NAMES[t]); return b; }));
+    box.replaceChildren(...['q', 'r', 'b', 'n'].map(k => { const b = h('button', { className: G.side + k, onclick: () => { box.hidden = true; if (id === turnNo) play(from, to, k, dragged); } }); b.setAttribute('aria-label', t('Promote to: {piece}', { piece: t(NAMES[k]) })); return b; }));
     box.hidden = false; box.firstChild.focus();
   } else play(from, to, undefined, dragged);
   return true;
@@ -408,11 +436,11 @@ function renderHome() {
     $(id).replaceChildren(...OPENINGS.filter(o => o.side === side).map(o => {
       const done = o.lines.map(l => progress[o.id]?.[l.name] || 0), n = done.filter(Boolean).length;
       return h('button', { className: 'card', onclick: () => newGame(o.id) }, mini(o),
-        h('span', {}, h('b', { textContent: o.name }), o.idea, h('small', { textContent: o.level }),
-          h('span', { className: 'dots' }, ...done.map(dot), `${n} of ${done.length} lines`)));
+        h('span', {}, h('b', { textContent: t(o.name) }), t(o.idea), h('small', { textContent: t(o.level) }),
+          h('span', { className: 'dots' }, ...done.map(dot), t('{n} of {all} lines', { n, all: done.length }))));
     }));
   const live = G && chess.history().length && !chess.isGameOver();
-  $('resume').hidden = !live; if (live) $('resume').textContent = `Continue: ${op()?.name || 'free game'}`;
+  $('resume').hidden = !live; if (live) $('resume').textContent = t('Continue: {name}', { name: t(op()?.name || 'Free game') });
 }
 function show() {
   const playing = location.hash === '#play' && G;
@@ -422,7 +450,17 @@ function show() {
 }
 const again = () => G.op === 'free' ? newGame('free', G.side) : newGame(G.op, null, G.choice === 'surprise' ? 'surprise' : G.target);
 
-$('level').append(...engine.LEVELS.map((l, i) => h('option', { value: i, textContent: l.name })));
+$('level').append(...engine.LEVELS.map((l, i) => h('option', { value: i })));
+function applyLang() {
+  setLang(settings.lang);
+  document.documentElement.lang = lang();
+  document.title = t('Chess opening trainer');
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
+  document.querySelectorAll('[data-label]').forEach(e => e.setAttribute('aria-label', t(e.dataset.label)));
+  [...$('level').options].forEach((e, i) => e.textContent = t(engine.LEVELS[i].name));
+  $('lang').value = lang();
+}
+$('lang').onchange = e => { settings.lang = e.target.value; store.set('settings', settings); applyLang(); renderHome(); render(); };
 $('level').value = settings.level; $('help').value = settings.help;
 $('level').onchange = e => { settings.level = +e.target.value; store.set('settings', settings); render(); };
 $('help').onchange = e => {
@@ -438,7 +476,7 @@ $('prev').onclick = () => look((view ?? chess.history().length) - 1); $('next').
 $('copy').onclick = async e => {
   const b = e.currentTarget; let ok = true;
   try { await navigator.clipboard.writeText(new Chess2(chess).pgn()); } catch { ok = false; }
-  b.textContent = ok ? 'Copied' : 'Copy failed'; setTimeout(() => b.textContent = 'Copy PGN', 1500);
+  b.textContent = t(ok ? 'Copied' : 'Copy failed'); setTimeout(() => b.textContent = t('Copy PGN'), 1500);
 };
 document.querySelectorAll('[data-free]').forEach(b => b.onclick = () => newGame('free', b.dataset.free));
 addEventListener('hashchange', show);
@@ -447,6 +485,7 @@ const hot = self.claude?.hot;
 hot?.snapshot?.(() => ({ game: snapshot(), settings }));
 function boot(d) {
   if (d?.settings) { settings = { ...settings, ...d.settings }; $('level').value = settings.level; $('help').value = settings.help; }
+  applyLang();
   const ok = restore(d?.game || store.get('game', null));
   show(); if (ok) step();
 }

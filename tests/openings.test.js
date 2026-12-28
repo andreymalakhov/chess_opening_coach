@@ -16,11 +16,11 @@ function wrongPieces(text, fen) {
 }
 
 describe('the book as a whole', () => {
-  test('has 12 openings and 43 lines, with unique ids and line names', () => {
-    assert.equal(OPENINGS.length, 12);
-    assert.equal(LINES.length, 43);
-    assert.equal(new Set(OPENINGS.map(o => o.id)).size, 12);
-    assert.equal(new Set(LINES.map(l => l.id)).size, 43);
+  test('has 20 openings and 71 lines, with unique ids and line names', () => {
+    assert.equal(OPENINGS.length, 20);
+    assert.equal(LINES.length, 71);
+    assert.equal(new Set(OPENINGS.map(o => o.id)).size, 20);
+    assert.equal(new Set(LINES.map(l => l.id)).size, 71);
   });
   for (const o of OPENINGS) test(`${o.name} is complete`, () => {
     for (const k of ['id', 'name', 'level', 'eco', 'idea', 'watch']) assert.ok(o[k], `${k} is missing`);
